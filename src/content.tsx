@@ -1,7 +1,10 @@
 import cssText from "data-text:~style.css"
 import type { PlasmoCSConfig } from "plasmo"
+import { useEffect, useState } from "react"
 
 import { CountButton } from "~features/count-button"
+import Marquee from "~features/marquee"
+import { RandomText } from "~features/random-text"
 
 export const config: PlasmoCSConfig = {
   matches: ["<all_urls>"]
@@ -38,10 +41,41 @@ export const getStyle = (): HTMLStyleElement => {
 }
 
 const PlasmoOverlay = () => {
+  const [videoFrame, setVideoFrame] = useState<HTMLVideoElement | null>(null)
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const videoFrame = document.getElementsByClassName(
+        "video-stream html5-main-video"
+      )[0]
+
+      if (videoFrame) {
+        setVideoFrame(videoFrame as HTMLVideoElement)
+        console.log(videoFrame)
+        clearInterval(interval)
+      }
+    }, 1000)
+  }, [])
+
   return (
-    <div className="plasmo-z-50 plasmo-flex plasmo-fixed plasmo-top-32 plasmo-right-8">
-      <CountButton />
-    </div>
+    <>
+      {videoFrame && (
+        <div
+          id="tuff"
+          style={{
+            width: videoFrame.clientWidth,
+            height: videoFrame.clientHeight,
+            position: "absolute",
+            left: videoFrame.offsetLeft,
+            top: 56
+          }}
+          className="plasmo-z-50 plasmo-flex plasmo-flex-col plasmo-gap-4 plasmo-text-white plasmo-select-none plasmo-pointer-events-none plasmo-overflow-hidden">
+          {Array.from({ length: 10 }).map((_, index) => (
+            <Marquee key={index} />
+          ))}
+        </div>
+      )}
+    </>
   )
 }
 
