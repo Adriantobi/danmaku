@@ -62,93 +62,69 @@ const PlasmoOverlay = () => {
   }, [])
 
   const sendFrameToSandbox = () => {
-    const video = document.querySelector("video")
+    const video = videoFrame
     if (
       isProcessing.current ||
       !video ||
-      video.videoWidth === 0 ||
-      video.videoHeight === 0 ||
       video.readyState < 2 ||
       !iframeRef.current
     )
       return
 
-    const offscreen = new OffscreenCanvas(video.videoWidth, video.videoHeight)
+    // Optimization: Downscale before sending. 256px is usually enough for the segmenter.
+    const procWidth = 256
+    const procHeight = (video.videoHeight / video.videoWidth) * procWidth
+
+    const offscreen = new OffscreenCanvas(procWidth, procHeight)
     const ctx = offscreen.getContext("2d")
 
     try {
-      ctx.drawImage(video, 0, 0)
+      ctx.drawImage(video, 0, 0, procWidth, procHeight)
       const bitmap = offscreen.transferToImageBitmap()
 
       isProcessing.current = true
       iframeRef.current.contentWindow.postMessage(
-        {
-          bitmap,
-          timestamp: performance.now()
-        },
+        { bitmap, timestamp: performance.now() },
         "*",
         [bitmap]
       )
     } catch (e) {
-      // If this still fails, YouTube's CSP is preventing even internal drawing.
-      // Ensure you aren't in a 'MAIN' world if trying to access protected pixels.
       isProcessing.current = false
     }
   }
 
   useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      // Destructure width and height from the sandbox message
-      const { mask, width, height } = event.data
-      if (!mask || !canvasRef.current || !width || !height) {
-        isProcessing.current = false
-        return
-      }
+const handleMessage = (event: MessageEvent) => {
+  const { maskBitmap, width, height } = event.data
+  if (!maskBitmap || !canvasRef.current || !textContainerRef.current) return
 
-      const ctx = canvasRef.current.getContext("2d")
+  const canvas = canvasRef.current
+  canvas.width = width
+  canvas.height = height
+  
+  const ctx = canvas.getContext("2d")
+  if (!ctx) return
 
-      const tempCanvas = document.createElement("canvas")
-      tempCanvas.width = width
-      tempCanvas.height = height
-      const tempCtx = tempCanvas.getContext("2d")
-      const imageData = tempCtx.createImageData(width, height)
+  ctx.clearRect(0, 0, width, height)
+  ctx.drawImage(maskBitmap, 0, 0)
 
-      // Tighten the loop performance
-      const data = imageData.data
-      for (let i = 0; i < mask.length; i++) {
-        const isPerson = mask[i] > 0 // In selfie_segmenter, > 0 is the person
-        const idx = i * 4
-        data[idx] = 0
-        data[idx + 1] = 0
-        data[idx + 2] = 0
-        data[idx + 3] = isPerson ? 255 : 0
-      }
+ ctx.globalCompositeOperation = "source-over"
+  ctx.filter = "blur(1px)"
+  ctx.drawImage(canvas, 0, 0)
 
-      tempCtx.putImageData(imageData, 0, 0)
+const newUrl = canvas.toDataURL("image/png")
+  
+  if (textContainerRef.current) 
+    textContainerRef.current.style.webkitMaskImage = `url(${newUrl})`
 
-      // Match the display canvas to the video's CSS size
-      canvasRef.current.width = videoFrame.clientWidth
-      canvasRef.current.height = videoFrame.clientHeight
-
-      ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height)
-      // Reduced blur for a "closer" edge round the subject
-      ctx.filter = "blur(2px)"
-      ctx.drawImage(
-        tempCanvas,
-        0,
-        0,
-        canvasRef.current.width,
-        canvasRef.current.height
-      )
-
-      if (textContainerRef.current)
-        textContainerRef.current.style.webkitMaskImage = `url(${canvasRef.current.toDataURL("image/png")})`
-
-      isProcessing.current = false
-    }
+  maskBitmap.close()
+  isProcessing.current = false
+}
 
     window.addEventListener("message", handleMessage)
-    return () => window.removeEventListener("message", handleMessage)
+    return () => {
+      window.removeEventListener("message", handleMessage)
+    }
   }, [videoFrame])
 
   useEffect(() => {
@@ -185,7 +161,8 @@ const PlasmoOverlay = () => {
         className="plasmo-flex plasmo-flex-col plasmo-gap-4 plasmo-text-white"
         style={{
           WebkitMaskRepeat: "no-repeat",
-          WebkitMaskSize: "100% 100%"
+          WebkitMaskSize: "100% 100%",
+          transition: "webkit-mask-image 0.1s ease-out"
         }}>
         {Array.from({ length: 16 }).map((_, i) => (
           <Marquee key={i} />

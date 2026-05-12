@@ -2,6 +2,9 @@ import { FilesetResolver, ImageSegmenter } from "@mediapipe/tasks-vision"
 
 let segmenter: ImageSegmenter
 let isInitializing = false
+let lastMaskData: Float32Array | null = null;
+
+const smoothingFactor = 0.4;
 
 async function setup() {
   try {
@@ -18,8 +21,8 @@ async function setup() {
         delegate: "GPU"
       },
       runningMode: "VIDEO",
-      outputConfidenceMasks: false,
-      outputCategoryMask: true
+      outputConfidenceMasks: true,
+      outputCategoryMask: false
     })
     console.log("Setup complete!")
   } catch (error) {
@@ -43,15 +46,40 @@ window.addEventListener("message", async function (event) {
   const { bitmap, timestamp } = event.data
 
   segmenter.segmentForVideo(bitmap, timestamp, (result) => {
-    const mask = result.categoryMask.getAsUint8Array()
-    source.window.postMessage(
-      {
-        mask,
-        width: result.categoryMask.width,
-        height: result.categoryMask.height
-      },
-      event.origin
-    )
-    bitmap.close() // Clean up memory
+    const masks = result.confidenceMasks!
+    const width = masks[0].width
+    const height = masks[0].height
+    
+    const offscreen = new OffscreenCanvas(width, height)
+    const ctx = offscreen.getContext("2d")!
+    const imageData = ctx.createImageData(width, height)
+    const data = imageData.data
+
+    // Get the background mask (Index 0)
+    const bgData = masks[0].getAsFloat32Array()
+
+    if (!lastMaskData) {
+      lastMaskData = new Float32Array(bgData.length);
+      lastMaskData.set(bgData);
+    }
+
+    for (let i = 0; i < bgData.length; i++) {
+      // Apply temporal smoothing (Exponential Moving Average)
+      lastMaskData[i] = (bgData[i] * smoothingFactor) + (lastMaskData[i] * (1 - smoothingFactor));
+      
+      const k = 10; const x0 = 0.5
+      const val = lastMaskData[i];
+      const sigmoid = 1 / (1 + Math.exp(-k * (val - x0)));
+      
+      const j = i * 4;
+      data[j+3] = (1.0 - sigmoid) * 255;
+    }
+
+    ctx.putImageData(imageData, 0, 0)
+    
+    const maskBitmap = offscreen.transferToImageBitmap()
+    source.window.postMessage({ maskBitmap, width, height }, event.origin, [maskBitmap])
+    
+    bitmap.close()
   })
 })
