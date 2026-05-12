@@ -10,9 +10,7 @@
     "package": "plasmo package"
   },
   "dependencies": {
-    "@tensorflow-models/body-segmentation": "1.0.2",
-    "@tensorflow/tfjs": "4.22.0",
-    "@tensorflow/tfjs-backend-webgl": "4.22.0",
+    "@mediapipe/tasks-vision": "0.10.35",
     "plasmo": "0.90.5",
     "react": "18.2.0",
     "react-dom": "18.2.0",
@@ -34,6 +32,24 @@
     ],
     "permissions": [
       "activeTab"
-    ]
+    ],
+    "sandbox": {
+      "pages": [
+        "sandbox.html"
+      ]
+    },
+    "web_accessible_resources": [
+      {
+        "resources": [
+          "sandbox.html"
+        ],
+        "matches": [
+          "<all_urls>"
+        ]
+      }
+    ],
+    "content_security_policy": {
+      "sandbox": "sandbox allow-scripts; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; object-src 'self';"
+    }
   }
 }
