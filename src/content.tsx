@@ -44,6 +44,8 @@ const PlasmoOverlay = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
 
+  const isProcessing = useRef(false)
+
   useEffect(() => {
     const interval = setInterval(() => {
       const video = document.querySelector(
@@ -62,6 +64,7 @@ const PlasmoOverlay = () => {
   const sendFrameToSandbox = () => {
     const video = document.querySelector("video")
     if (
+      isProcessing.current ||
       !video ||
       video.videoWidth === 0 ||
       video.videoHeight === 0 ||
@@ -77,6 +80,7 @@ const PlasmoOverlay = () => {
       ctx.drawImage(video, 0, 0)
       const bitmap = offscreen.transferToImageBitmap()
 
+      isProcessing.current = true
       iframeRef.current.contentWindow.postMessage(
         {
           bitmap,
@@ -88,6 +92,7 @@ const PlasmoOverlay = () => {
     } catch (e) {
       // If this still fails, YouTube's CSP is preventing even internal drawing.
       // Ensure you aren't in a 'MAIN' world if trying to access protected pixels.
+      isProcessing.current = false
     }
   }
 
@@ -95,28 +100,28 @@ const PlasmoOverlay = () => {
     const handleMessage = (event: MessageEvent) => {
       // Destructure width and height from the sandbox message
       const { mask, width, height } = event.data
-      if (!mask || !canvasRef.current || !width || !height) return
+      if (!mask || !canvasRef.current || !width || !height) {
+        isProcessing.current = false
+        return
+      }
 
       const ctx = canvasRef.current.getContext("2d")
 
-      // Create the temp canvas using the ACTUAL mask dimensions
       const tempCanvas = document.createElement("canvas")
       tempCanvas.width = width
       tempCanvas.height = height
       const tempCtx = tempCanvas.getContext("2d")
       const imageData = tempCtx.createImageData(width, height)
 
+      // Tighten the loop performance
+      const data = imageData.data
       for (let i = 0; i < mask.length; i++) {
-        // In DeepLab V3, '15' is usually the 'Person' class.
-        // If you want ONLY people, use mask[i] === 15.
-        // Using > 0 includes cars, chairs, etc.
-        const isPerson = mask[i] === 15
-
-        imageData.data[i * 4 + 0] = 0
-        imageData.data[i * 4 + 1] = 0
-        imageData.data[i * 4 + 2] = 0
-        // Alpha: 0 (transparent) where the person is, 255 (opaque) elsewhere
-        imageData.data[i * 4 + 3] = isPerson ? 0 : 255
+        const isPerson = mask[i] > 0 // In selfie_segmenter, > 0 is the person
+        const idx = i * 4
+        data[idx] = 0
+        data[idx + 1] = 0
+        data[idx + 2] = 0
+        data[idx + 3] = isPerson ? 255 : 0
       }
 
       tempCtx.putImageData(imageData, 0, 0)
@@ -126,10 +131,8 @@ const PlasmoOverlay = () => {
       canvasRef.current.height = videoFrame.clientHeight
 
       ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height)
-      // Optional: Smoother edges
-      ctx.imageSmoothingEnabled = true
-      ctx.imageSmoothingQuality = "high"
-
+      // Reduced blur for a "closer" edge round the subject
+      ctx.filter = "blur(2px)"
       ctx.drawImage(
         tempCanvas,
         0,
@@ -138,9 +141,10 @@ const PlasmoOverlay = () => {
         canvasRef.current.height
       )
 
-      if (textContainerRef.current) {
+      if (textContainerRef.current)
         textContainerRef.current.style.webkitMaskImage = `url(${canvasRef.current.toDataURL("image/png")})`
-      }
+
+      isProcessing.current = false
     }
 
     window.addEventListener("message", handleMessage)

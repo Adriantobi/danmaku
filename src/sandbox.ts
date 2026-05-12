@@ -14,7 +14,7 @@ async function setup() {
     segmenter = await ImageSegmenter.createFromOptions(vision, {
       baseOptions: {
         modelAssetPath:
-          "https://storage.googleapis.com/mediapipe-models/image_segmenter/deeplab_v3/float32/1/deeplab_v3.tflite",
+          "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite",
         delegate: "GPU"
       },
       runningMode: "VIDEO",
@@ -47,8 +47,8 @@ window.addEventListener("message", async function (event) {
     source.window.postMessage(
       {
         mask,
-        width: bitmap.width,
-        height: bitmap.height
+        width: result.categoryMask.width,
+        height: result.categoryMask.height
       },
       event.origin
     )
