@@ -2,11 +2,27 @@ import { FilesetResolver, ImageSegmenter } from "@mediapipe/tasks-vision"
 
 let segmenter: ImageSegmenter
 let isInitializing = false
-let lastMaskData: Float32Array | null = null;
+let isReady = false
+let pendingRequest: {
+  bitmap: ImageBitmap
+  timestamp: number
+  source: { window: WindowProxy }
+} | null = null
 
-const smoothingFactor = 0.4;
+// Reusable buffers to prevent Garbage Collection (GC) thrashing
+let canvas: OffscreenCanvas | null = null
+let ctx: OffscreenCanvasRenderingContext2D | null = null
+let imageData: ImageData | null = null
+let lastMaskData: Float32Array | null = null
+let uint32View: Uint32Array | null = null
+
+const smoothingFactor = 0.8
+const NOISE_THRESHOLD = 0.5
 
 async function setup() {
+  if (isInitializing) return
+  isInitializing = true
+
   try {
     console.log("Starting vision tasks resolver...")
     const vision = await FilesetResolver.forVisionTasks(
@@ -25,61 +41,76 @@ async function setup() {
       outputCategoryMask: false
     })
     console.log("Setup complete!")
+    isReady = true
+
+    if (pendingRequest) {
+      const { bitmap, timestamp, source } = pendingRequest
+      pendingRequest = null
+      processFrame(bitmap, timestamp, source)
+    }
   } catch (error) {
     console.error("Setup failed:", error)
+    isInitializing = false
   }
 }
 
-window.addEventListener("message", async function (event) {
-  const source = event.source as {
-    window: WindowProxy
-  }
-
-  if (!segmenter && !isInitializing) {
-    isInitializing = true
-    await setup()
-    isInitializing = false
-  }
-
-  if (!segmenter) return
-
-  const { bitmap, timestamp } = event.data
-
+function processFrame(
+  bitmap: ImageBitmap,
+  timestamp: number,
+  source: { window: WindowProxy }
+) {
   segmenter.segmentForVideo(bitmap, timestamp, (result) => {
-    const masks = result.confidenceMasks!
-    const width = masks[0].width
-    const height = masks[0].height
-    
-    const offscreen = new OffscreenCanvas(width, height)
-    const ctx = offscreen.getContext("2d")!
-    const imageData = ctx.createImageData(width, height)
-    const data = imageData.data
+    const mask = result.confidenceMasks![0]
+    const { width, height } = mask
+    const bgData = mask.getAsFloat32Array()
 
-    // Get the background mask (Index 0)
-    const bgData = masks[0].getAsFloat32Array()
-
-    if (!lastMaskData) {
-      lastMaskData = new Float32Array(bgData.length);
-      lastMaskData.set(bgData);
+    // Initialize or Resize reusable buffers
+    if (!canvas || canvas.width !== width || canvas.height !== height) {
+      canvas = new OffscreenCanvas(width, height)
+      ctx = canvas.getContext("2d", { alpha: true })!
+      imageData = ctx.createImageData(width, height)
+      // Uint32Array allows us to manipulate 4 bytes (RGBA) at once
+      uint32View = new Uint32Array(imageData.data.buffer)
+      lastMaskData = new Float32Array(bgData.length)
+      lastMaskData.set(bgData)
     }
 
+    // Processing Loop
     for (let i = 0; i < bgData.length; i++) {
-      // Apply temporal smoothing (Exponential Moving Average)
-      lastMaskData[i] = (bgData[i] * smoothingFactor) + (lastMaskData[i] * (1 - smoothingFactor));
-      
-      const k = 10; const x0 = 0.5
-      const val = lastMaskData[i];
-      const sigmoid = 1 / (1 + Math.exp(-k * (val - x0)));
-      
-      const j = i * 4;
-      data[j+3] = (1.0 - sigmoid) * 255;
+      const smoothed =
+        bgData[i] * smoothingFactor + lastMaskData![i] * (1 - smoothingFactor)
+      lastMaskData![i] = smoothed
+
+      const alpha = smoothed > NOISE_THRESHOLD ? 0 : 255
+      uint32View![i] = (alpha << 24) | 0x000000
     }
 
-    ctx.putImageData(imageData, 0, 0)
-    
-    const maskBitmap = offscreen.transferToImageBitmap()
-    source.window.postMessage({ maskBitmap, width, height }, event.origin, [maskBitmap])
-    
+    ctx!.putImageData(imageData!, 0, 0)
+    const maskBitmap = canvas.transferToImageBitmap()
+
+    source.window.postMessage(
+      { type: "BITMAP_MASK_RESPONSE", maskBitmap, width, height },
+      "*",
+      [maskBitmap]
+    )
+
     bitmap.close()
   })
+}
+
+window.addEventListener("message", async (event) => {
+  const { type, bitmap, timestamp } = event.data
+  if (type !== "REQUEST_BITMAP_MASK") return
+
+  const source = event.source as { window: WindowProxy }
+
+  if (!isReady) {
+    if (pendingRequest) pendingRequest.bitmap.close()
+    pendingRequest = { bitmap, timestamp, source }
+
+    if (!isInitializing) setup()
+    return
+  }
+
+  processFrame(bitmap, timestamp, source)
 })

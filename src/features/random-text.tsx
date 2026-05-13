@@ -1,9 +1,5 @@
-import { useState } from "react"
-
 export function RandomText() {
-  const [text, setText] = useState<string>(random_string())
-
-  function random_string(minLength = 8, maxLength = 16) {
+  const randomString = (minLength = 8, maxLength = 16) => {
     const charset =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()_-+=<>?"
     const length =
@@ -15,5 +11,9 @@ export function RandomText() {
       .join("")
   }
 
-  return <div className="plasmo-flex plasmo-h-fit">{text}</div>
+  return (
+    <div className="plasmo-flex plasmo-h-fit plasmo-text-2xl plasmo-whitespace-nowrap plasmo-drop-shadow-[1px_1px_1px_rgba(0,0,0,0.8)]">
+      {randomString()}
+    </div>
+  )
 }

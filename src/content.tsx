@@ -1,8 +1,8 @@
 import cssText from "data-text:~style.css"
-import type { PlasmoCSConfig } from "plasmo"
+import type { PlasmoCSConfig, PlasmoGetInlineAnchor } from "plasmo"
 import { useEffect, useRef, useState } from "react"
 
-import Marquee from "~features/marquee"
+import { Danmaku } from "~features/danmaku"
 
 export const config: PlasmoCSConfig = {
   matches: ["<all_urls>"]
@@ -38,22 +38,24 @@ export const getStyle = (): HTMLStyleElement => {
   return styleElement
 }
 
-const PlasmoOverlay = () => {
-  const [videoFrame, setVideoFrame] = useState<HTMLVideoElement | null>(null)
-  const textContainerRef = useRef<HTMLDivElement>(null)
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const iframeRef = useRef<HTMLIFrameElement>(null)
+export const getInlineAnchor: PlasmoGetInlineAnchor = async () => ({
+  element: document.querySelector(".html5-video-container"),
+  insertPosition: "afterbegin"
+})
 
-  const isProcessing = useRef(false)
+const PlasmoOverlay = () => {
+  const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(
+    null
+  )
+  const [iframeElement, setIframeElement] = useState<HTMLIFrameElement | null>(null)
+  const [isIFrameReady, setIsIFrameReady] = useState<boolean>(false)
 
   useEffect(() => {
     const interval = setInterval(() => {
-      const video = document.querySelector(
-        ".video-stream.html5-main-video"
-      ) as HTMLVideoElement
+      const video = document.querySelector("video")
 
       if (video) {
-        setVideoFrame(video)
+        setVideoElement(video)
         clearInterval(interval)
       }
     }, 1000)
@@ -61,120 +63,22 @@ const PlasmoOverlay = () => {
     return () => clearInterval(interval)
   }, [])
 
-  const sendFrameToSandbox = () => {
-    const video = videoFrame
-    if (
-      isProcessing.current ||
-      !video ||
-      video.readyState < 2 ||
-      !iframeRef.current
-    )
-      return
-
-    // Optimization: Downscale before sending. 256px is usually enough for the segmenter.
-    const procWidth = 256
-    const procHeight = (video.videoHeight / video.videoWidth) * procWidth
-
-    const offscreen = new OffscreenCanvas(procWidth, procHeight)
-    const ctx = offscreen.getContext("2d")
-
-    try {
-      ctx.drawImage(video, 0, 0, procWidth, procHeight)
-      const bitmap = offscreen.transferToImageBitmap()
-
-      isProcessing.current = true
-      iframeRef.current.contentWindow.postMessage(
-        { bitmap, timestamp: performance.now() },
-        "*",
-        [bitmap]
-      )
-    } catch (e) {
-      isProcessing.current = false
-    }
-  }
-
-  useEffect(() => {
-const handleMessage = (event: MessageEvent) => {
-  const { maskBitmap, width, height } = event.data
-  if (!maskBitmap || !canvasRef.current || !textContainerRef.current) return
-
-  const canvas = canvasRef.current
-  canvas.width = width
-  canvas.height = height
-  
-  const ctx = canvas.getContext("2d")
-  if (!ctx) return
-
-  ctx.clearRect(0, 0, width, height)
-  ctx.drawImage(maskBitmap, 0, 0)
-
- ctx.globalCompositeOperation = "source-over"
-  ctx.filter = "blur(1px)"
-  ctx.drawImage(canvas, 0, 0)
-
-const newUrl = canvas.toDataURL("image/png")
-  
-  if (textContainerRef.current) 
-    textContainerRef.current.style.webkitMaskImage = `url(${newUrl})`
-
-  maskBitmap.close()
-  isProcessing.current = false
-}
-
-    window.addEventListener("message", handleMessage)
-    return () => {
-      window.removeEventListener("message", handleMessage)
-    }
-  }, [videoFrame])
-
-  useEffect(() => {
-    if (!videoFrame || !iframeRef.current) return
-
-    let frameId: number
-
-    const loop = () => {
-      const video = document.querySelector("video")
-
-      if (!video.paused && !video.ended) sendFrameToSandbox()
-      frameId = requestAnimationFrame(loop)
-    }
-
-    loop()
-    return () => cancelAnimationFrame(frameId)
-  }, [videoFrame])
-
-  if (!videoFrame) return null
-
   return (
-    <div
-      id="danmaku"
-      className="plasmo-absolute plasmo-pointer-events-none plasmo-select-none plasmo-overflow-hidden plasmo-z-50"
-      style={{
-        position: "absolute",
-        left: videoFrame.offsetLeft,
-        top: 56 ?? videoFrame.offsetTop,
-        width: videoFrame.clientWidth,
-        height: videoFrame.clientHeight
-      }}>
-      <div
-        ref={textContainerRef}
-        className="plasmo-flex plasmo-flex-col plasmo-gap-4 plasmo-text-white"
-        style={{
-          WebkitMaskRepeat: "no-repeat",
-          WebkitMaskSize: "100% 100%",
-          transition: "webkit-mask-image 0.1s ease-out"
-        }}>
-        {Array.from({ length: 16 }).map((_, i) => (
-          <Marquee key={i} />
-        ))}
-      </div>
-      <canvas ref={canvasRef} className="plasmo-hidden" />
+    <>
+      {videoElement &&
+        videoElement?.clientWidth > 0 &&
+        videoElement?.clientHeight > 0 && 
+        isIFrameReady &&
+        (
+          <Danmaku video={videoElement} iframe={iframeElement} />
+        )}
       <iframe
         src={chrome.runtime.getURL("sandbox.html")}
-        ref={iframeRef}
+        ref={setIframeElement}
         className="plasmo-hidden"
+        onLoad={() => setIsIFrameReady(true)}
       />
-    </div>
+    </>
   )
 }
 
